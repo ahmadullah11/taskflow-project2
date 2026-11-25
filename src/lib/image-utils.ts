@@ -9,28 +9,48 @@
 export const ACCEPTED_IMAGE_MIME_TYPES = [
   "image/png",
   "image/jpeg",
+  "image/jpg",
   "image/webp",
 ] as const;
 
-export const IMAGE_ACCEPT_ATTRIBUTE = "image/png,image/jpeg,image/webp";
+export const IMAGE_ACCEPT_ATTRIBUTE =
+  "image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp";
 export const MAX_IMAGE_FILE_BYTES = 5 * 1024 * 1024; // 5MB
 
-/** Hard cap for a stored value (~1.8MB of binary once base64 decoded). */
+/** Hard cap for a stored task image (~1.8MB of binary once base64 decoded). */
 export const MAX_STORED_IMAGE_CHARS = 2_500_000;
+/** Hard cap for a 5MB binary image encoded as base64 data URL. */
+const MAX_5MB_DATA_URL_CHARS = Math.ceil((MAX_IMAGE_FILE_BYTES * 4) / 3) + 256;
 /** Remote/public URLs are tiny compared to data URLs. */
 const MAX_IMAGE_URL_CHARS = 2048;
 
 const DATA_URL_PATTERN = /^data:image\/(png|jpe?g|webp);base64,[a-z0-9+/=\s]+$/i;
+const EXTENSION_MIME_MAP: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+};
 
 export type NormalizedTaskImage =
   | { valid: true; value: string | null | undefined }
   | { valid: false; error: string };
 
+interface NormalizeImageOptions {
+  maxDataUrlBytes?: number;
+  maxDataUrlChars?: number;
+}
+
 /**
- * Validates an `image` field coming from the API. `undefined` means the field
- * was omitted (leave the current value untouched); `null`/"" clears it.
+ * Validates an `image` / `imageUrl` field coming from the API. `undefined`
+ * means the field was omitted; `null`/"" clears it.
  */
-export function normalizeTaskImage(input: unknown): NormalizedTaskImage {
+export function normalizeTaskImage(
+  input: unknown,
+  options: NormalizeImageOptions = {}
+): NormalizedTaskImage {
+  const { maxDataUrlBytes, maxDataUrlChars = MAX_STORED_IMAGE_CHARS } = options;
+
   if (input === undefined) {
     return { valid: true, value: undefined };
   }
@@ -40,7 +60,7 @@ export function normalizeTaskImage(input: unknown): NormalizedTaskImage {
   }
 
   if (typeof input !== "string") {
-    return { valid: false, error: "Task image must be a string." };
+    return { valid: false, error: "Image must be a string." };
   }
 
   const value = input.trim();
@@ -49,22 +69,19 @@ export function normalizeTaskImage(input: unknown): NormalizedTaskImage {
     return { valid: true, value: null };
   }
 
-  if (value.length > MAX_STORED_IMAGE_CHARS) {
-    return {
-      valid: false,
-      error: "Image is too large. Please attach an image under 5MB.",
-    };
-  }
-
   if (value.toLowerCase().startsWith("data:")) {
     if (!DATA_URL_PATTERN.test(value)) {
       return {
         valid: false,
-        error: "Image must be a PNG, JPG, or WEBP data URL.",
+        error: "Image must be a PNG, JPG, JPEG, or WEBP data URL.",
       };
     }
 
-    if (value.length > MAX_STORED_IMAGE_CHARS) {
+    if (
+      value.length > maxDataUrlChars ||
+      (maxDataUrlBytes !== undefined &&
+        estimateDataUrlBytes(value) > maxDataUrlBytes)
+    ) {
       return {
         valid: false,
         error: "Image is too large. Please attach an image under 5MB.",
@@ -88,8 +105,43 @@ export function normalizeTaskImage(input: unknown): NormalizedTaskImage {
   };
 }
 
+/**
+ * Validates a comment `imageUrl` field, allowing data URLs up to 5MB decoded
+ * as well as hosted image URLs.
+ */
+export function normalizeCommentImage(input: unknown): NormalizedTaskImage {
+  return normalizeTaskImage(input, {
+    maxDataUrlBytes: MAX_IMAGE_FILE_BYTES,
+    maxDataUrlChars: MAX_5MB_DATA_URL_CHARS,
+  });
+}
+
+/** Resolves a validated MIME type for PNG/JPG/JPEG/WEBP files, or null if unsupported. */
+export function resolveAcceptedImageMimeType(file: {
+  type?: string;
+  name?: string;
+}): string | null {
+  const rawType = (file.type || "").toLowerCase().trim();
+  if ((ACCEPTED_IMAGE_MIME_TYPES as readonly string[]).includes(rawType)) {
+    return rawType === "image/jpg" ? "image/jpeg" : rawType;
+  }
+
+  if (!rawType || rawType === "application/octet-stream") {
+    const lowerName = (file.name || "").toLowerCase().trim();
+    const dotIndex = lowerName.lastIndexOf(".");
+    if (dotIndex !== -1) {
+      const ext = lowerName.slice(dotIndex);
+      if (EXTENSION_MIME_MAP[ext]) {
+        return EXTENSION_MIME_MAP[ext];
+      }
+    }
+  }
+
+  return null;
+}
+
 export function isAcceptedImageFile(file: File): boolean {
-  return (ACCEPTED_IMAGE_MIME_TYPES as readonly string[]).includes(file.type);
+  return resolveAcceptedImageMimeType(file) !== null;
 }
 
 export function estimateDataUrlBytes(dataUrl: string): number {

@@ -88,6 +88,8 @@ export interface TaskCommentDoc {
   userTitle?: string;
   userAvatar?: string;
   content: string;
+  /** Optional attached screenshot (compressed data URL or hosted image URL). */
+  imageUrl?: string | null;
   /** Stringified `_id` of the parent comment, or null for a top-level comment. */
   parentId?: string | null;
   createdAt: Date;

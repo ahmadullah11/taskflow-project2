@@ -7,9 +7,99 @@ import {
   getUsersCollection,
 } from "@/lib/mongodb";
 import { getCurrentUser } from "@/lib/auth";
+import {
+  MAX_IMAGE_FILE_BYTES,
+  normalizeCommentImage,
+  resolveAcceptedImageMimeType,
+} from "@/lib/image-utils";
 import { AuthUser, NotificationDoc, TaskCommentDoc, TaskDoc } from "@/lib/types";
 
 const MAX_COMMENT_LENGTH = 4000;
+
+interface ParsedCommentPayload {
+  content: unknown;
+  parentId: unknown;
+  imageUrl: unknown;
+}
+
+async function parseCommentPayload(
+  req: NextRequest
+): Promise<{ ok: true; data: ParsedCommentPayload } | { ok: false; error: string }> {
+  const contentType = req.headers.get("content-type") || "";
+
+  if (contentType.includes("multipart/form-data")) {
+    const formData = await req.formData().catch(() => null);
+    if (!formData) {
+      return { ok: false, error: "Invalid form data." };
+    }
+
+    const content = formData.get("content") ?? undefined;
+    const parentId = formData.get("parentId") ?? undefined;
+    const fileCandidate =
+      formData.get("image") ?? formData.get("file") ?? formData.get("imageUrl");
+
+    let imageUrl: unknown = undefined;
+    if (
+      fileCandidate &&
+      typeof fileCandidate === "object" &&
+      "arrayBuffer" in fileCandidate &&
+      typeof fileCandidate.arrayBuffer === "function"
+    ) {
+      const file = fileCandidate as File;
+      if (file.size === 0) {
+        return { ok: false, error: "Uploaded image file is empty." };
+      }
+      if (file.size > MAX_IMAGE_FILE_BYTES) {
+        return {
+          ok: false,
+          error: "Image is larger than 5MB. Please choose a smaller file.",
+        };
+      }
+
+      const mimeType = resolveAcceptedImageMimeType({
+        type: file.type,
+        name: file.name,
+      });
+      if (!mimeType) {
+        return {
+          ok: false,
+          error: "Image must be a PNG, JPG, JPEG, or WEBP file.",
+        };
+      }
+
+      const base64 = Buffer.from(await file.arrayBuffer()).toString("base64");
+      imageUrl = `data:${mimeType};base64,${base64}`;
+    } else {
+      const urlField = formData.get("imageUrl") ?? formData.get("image");
+      if (urlField !== null) {
+        imageUrl = urlField;
+      }
+    }
+
+    return { ok: true, data: { content, parentId, imageUrl } };
+  }
+
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object") {
+    return { ok: false, error: "Invalid request body." };
+  }
+
+  const payload = body as {
+    content?: unknown;
+    parentId?: unknown;
+    imageUrl?: unknown;
+    image?: unknown;
+  };
+
+  return {
+    ok: true,
+    data: {
+      content: payload.content,
+      parentId: payload.parentId,
+      imageUrl: payload.imageUrl !== undefined ? payload.imageUrl : payload.image,
+    },
+  };
+}
 
 function buildTaskQuery(id: string): Filter<TaskDoc> {
   // A 24-char hex string is an ObjectId; anything else is treated as a task code.
@@ -107,28 +197,53 @@ export async function POST(
       );
     }
 
-    const body = await req.json().catch(() => null);
-    if (!body || typeof body !== "object") {
+    const parsedPayload = await parseCommentPayload(req);
+    if (!parsedPayload.ok) {
       return NextResponse.json(
-        { error: "Invalid request body." },
+        { error: parsedPayload.error },
         { status: 400 }
       );
     }
 
-    const rawContent = (body as { content?: unknown }).content;
-    if (typeof rawContent !== "string" || !rawContent.trim()) {
+    const {
+      content: rawContent,
+      parentId: rawParentId,
+      imageUrl: rawImageUrl,
+    } = parsedPayload.data;
+
+    if (
+      rawContent !== undefined &&
+      rawContent !== null &&
+      typeof rawContent !== "string"
+    ) {
       return NextResponse.json(
-        { error: "Comment cannot be empty." },
+        { error: "Comment content must be a string." },
         { status: 400 }
       );
     }
 
-    const content = rawContent.trim();
+    const content = typeof rawContent === "string" ? rawContent.trim() : "";
     if (content.length > MAX_COMMENT_LENGTH) {
       return NextResponse.json(
         {
           error: `Comment must be ${MAX_COMMENT_LENGTH} characters or fewer.`,
         },
+        { status: 400 }
+      );
+    }
+
+    const normalizedImage = normalizeCommentImage(rawImageUrl);
+    if (!normalizedImage.valid) {
+      return NextResponse.json(
+        { error: normalizedImage.error },
+        { status: 400 }
+      );
+    }
+
+    const imageUrl = normalizedImage.value ?? null;
+    if (!content && !imageUrl) {
+      return NextResponse.json(
+        { error: "Comment must include text or a screenshot." },
         { status: 400 }
       );
     }
@@ -149,7 +264,6 @@ export async function POST(
     }
 
     const taskId = task._id!.toString();
-    const rawParentId = (body as { parentId?: unknown }).parentId;
     let parentId: string | null = null;
     let parent: TaskCommentDoc | null = null;
 
@@ -191,6 +305,7 @@ export async function POST(
       userTitle: user.title,
       userAvatar: user.avatar,
       content,
+      imageUrl,
       parentId,
       createdAt: now,
       updatedAt: now,
@@ -256,7 +371,7 @@ export async function POST(
       }
 
       if (recipients.size > 0) {
-        const preview = buildPreview(content);
+        const preview = content ? buildPreview(content) : "Attached a screenshot";
         const notifications: NotificationDoc[] = Array.from(
           recipients,
           ([recipientId, meta]) => ({
