@@ -69,6 +69,7 @@ export async function POST(req: NextRequest) {
     const response = NextResponse.json({
       message: "Logged in successfully",
       user: userObj,
+      token,
     });
 
     response.cookies.set({
