@@ -1,4 +1,5 @@
-import { getNotificationsCollection } from "./mongodb";
+import { ObjectId } from "mongodb";
+import { getNotificationsCollection, getUsersCollection } from "./mongodb";
 import { sendTaskAssignmentEmail } from "./mailer";
 import { AuthUser, NotificationDoc } from "./types";
 
@@ -60,10 +61,27 @@ export async function createTaskAssignmentNotification({
     console.error("Create task assignment notification error:", err);
   }
 
-  if (recipientEmail) {
+  // Always prefer the recipient's current email from the users collection so
+  // stale denormalized assignee data can never prevent delivery.
+  let email = recipientEmail;
+  let name = recipientName;
+  try {
+    const usersCol = await getUsersCollection();
+    const recipient = ObjectId.isValid(recipientId)
+      ? await usersCol.findOne({ _id: new ObjectId(recipientId) })
+      : await usersCol.findOne({ _id: recipientId as unknown as ObjectId });
+    if (recipient?.email) {
+      email = recipient.email;
+      name = recipient.name || name;
+    }
+  } catch (err) {
+    console.error("Lookup task assignment email recipient error:", err);
+  }
+
+  if (email) {
     await sendTaskAssignmentEmail({
-      to: recipientEmail,
-      toName: recipientName,
+      to: email,
+      toName: name,
       actorName: actor.name,
       actorEmail: actor.email,
       taskId,

@@ -166,7 +166,7 @@ export async function sendTaskAssignmentEmail({
     .join("\n");
 
   try {
-    await mailer.transporter.sendMail({
+    const info = await mailer.transporter.sendMail({
       from: process.env.SMTP_FROM?.trim() || `"${appName}" <${mailer.fromEmail}>`,
       to: toName ? { name: toName, address: to } : to,
       replyTo: actorEmail || undefined,
@@ -174,6 +174,12 @@ export async function sendTaskAssignmentEmail({
       text,
       html,
     });
+
+    if (info.rejected?.length) {
+      console.error(`Task assignment email rejected for ${to}:`, info.rejected);
+    } else {
+      console.log(`Task assignment email sent to ${to} (${taskCode})`);
+    }
   } catch (err) {
     console.error("Send task assignment email error:", err);
   }
