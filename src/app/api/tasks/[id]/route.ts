@@ -241,10 +241,15 @@ export async function PATCH(
     ) {
       await createTaskAssignmentNotification({
         recipientId: nextAssigneeId,
+        recipientEmail: updatedTask.assignee?.email,
+        recipientName: updatedTask.assignee?.name,
         actor: user,
         taskId: updatedTask._id!.toString(),
         taskCode: updatedTask.taskCode,
         taskTitle: updatedTask.title,
+        taskDescription: updatedTask.description,
+        taskCategory: updatedTask.category,
+        taskPriority: updatedTask.priority,
         message: `${user.name} assigned you to task: ${updatedTask.taskCode} - ${updatedTask.title}`,
       });
     }

@@ -253,10 +253,15 @@ export async function POST(req: NextRequest) {
     if (assignee && targetAssigneeId && targetAssigneeId !== user.id) {
       await createTaskAssignmentNotification({
         recipientId: targetAssigneeId,
+        recipientEmail: assignee.email,
+        recipientName: assignee.name,
         actor: user,
         taskId: insertedId.toString(),
         taskCode,
         taskTitle: newTask.title,
+        taskDescription: newTask.description,
+        taskCategory: newTask.category,
+        taskPriority: newTask.priority,
         message: `${user.name} assigned you a new task: ${taskCode} - ${newTask.title}`,
       });
     }

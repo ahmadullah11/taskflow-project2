@@ -135,7 +135,19 @@ JWT_SECRET=super_secret_production_key_change_in_env_2026
 
 # App Settings
 NEXT_PUBLIC_APP_NAME="TaskTrack & Time Logging"
+
+# SMTP settings for task assignment emails (Gmail defaults shown)
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=465
+SMTP_SECURE=true
+SMTP_EMAIL=your_email@gmail.com
+SMTP_PASSWORD=your_gmail_app_password
+
+# Public URL used for links inside emails
+NEXT_PUBLIC_APP_URL=http://localhost:3001
 ```
+
+> When an admin assigns or reassigns a task to a team member, an in-app notification is created and an assignment email is sent to the assignee's registered email address. Email sending is best-effort and does not block task creation/assignment if SMTP fails.
 
 ---
 
